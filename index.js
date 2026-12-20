@@ -1,10 +1,14 @@
 // ================================
-// DOM Button Finder — 手机端定位按钮小工具
+// DOM Button Finder — 手机端定位按钮小工具 (v1.2)
 //
 // 用途：在手机上没有开发者工具/F12 的情况下，扫描页面里包含关键词的
 // 可点击元素（button / a / [role=button] / 带 onclick 的 div），
 // 把每个匹配项的标签名、class、id、文字内容和简化 HTML 显示出来，
 // 带"复制"按钮方便直接复制发给别人分析，不需要手动检查元素。
+//
+// v1.2：悬浮球去掉了拖拽判断逻辑（手机触屏上拖拽阈值判断不稳定，容易
+// 把单纯的点击误判成拖动，导致点了没反应，只看到上一次扫描留下的旧
+// 结果）。改成固定位置、纯点击/触摸直接触发扫描，更可靠。
 // ================================
 (function () {
     "use strict";
@@ -103,7 +107,7 @@
 
         const header = document.createElement("div");
         header.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;";
-        header.innerHTML = `<b>找到 ${candidates.length} 个匹配项</b>`;
+        header.innerHTML = `<b>找到 ${candidates.length} 个匹配项（刚刚扫描）</b>`;
         const closeBtn = document.createElement("button");
         closeBtn.textContent = "关闭";
         closeBtn.className = "menu_button";
@@ -203,7 +207,8 @@
                 </label>
                 <button id="dom_finder_scan" class="menu_button" style="margin-top:8px;">开始扫描</button>
                 <div style="font-size:11px;opacity:0.7;margin-top:6px;">
-                    扫描结果会弹出一个浮层，每一条都能"复制此条信息"或者"高亮定位"（会把这个元素滚动到屏幕中间并用红框标出来，方便你确认是不是你要找的那个按钮）。
+                    扫描结果会弹出一个浮层，每一条都能"复制此条信息"或者"高亮定位"。屏幕右下角还有一个
+                    🔍 悬浮球，不用切到这个面板也能直接点它触发扫描。
                 </div>
             </div>
         `;
@@ -216,8 +221,9 @@
         });
     }
 
-
     // ---- 悬浮球：固定在屏幕上，不管当前停在哪个面板都能点击触发扫描 ----
+    // v1.2：去掉了拖拽判断逻辑，改成固定位置、纯点击/触摸直接触发扫描，
+    // 避免手机触屏上拖拽阈值判断不稳定导致点击没反应的问题。
     function buildFloatingBall() {
         const ballId = "dom-finder-floating-ball";
         if (document.getElementById(ballId)) return;
@@ -228,62 +234,30 @@
         ball.title = "DOM按钮定位助手：点击扫描当前页面";
         ball.style.cssText = `
             position: fixed; right: 12px; bottom: 90px; z-index: 999998;
-            width: 44px; height: 44px; border-radius: 50%;
+            width: 48px; height: 48px; border-radius: 50%;
             background: #3a3a3a; color: #fff; display: flex;
-            align-items: center; justify-content: center; font-size: 20px;
+            align-items: center; justify-content: center; font-size: 22px;
             box-shadow: 0 2px 10px rgba(0,0,0,0.5); cursor: pointer;
-            user-select: none; border: 1px solid #666;
+            user-select: none; border: 2px solid #888;
         `;
 
-        // 简单的拖拽支持，避免悬浮球挡住重要内容
-        let isDragging = false;
-        let dragMoved = false;
-        let startX = 0;
-        let startY = 0;
-
-        function onPointerDown(e) {
-            isDragging = true;
-            dragMoved = false;
-            const point = e.touches ? e.touches[0] : e;
-            startX = point.clientX;
-            startY = point.clientY;
+        function triggerScan() {
+            const keywordInput = document.getElementById("dom_finder_keywords");
+            const keywords = keywordInput ? keywordInput.value : DEFAULT_KEYWORDS;
+            const candidates = findCandidates(keywords);
+            renderResults(candidates);
+            // 短暂变绿反馈，确认这次点击确实触发了新的扫描
+            ball.style.background = "#2e7d32";
+            setTimeout(() => { ball.style.background = "#3a3a3a"; }, 300);
         }
 
-        function onPointerMove(e) {
-            if (!isDragging) return;
-            const point = e.touches ? e.touches[0] : e;
-            const dx = point.clientX - startX;
-            const dy = point.clientY - startY;
-            if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-                dragMoved = true;
-                const rect = ball.getBoundingClientRect();
-                ball.style.left = Math.max(0, rect.left + dx) + "px";
-                ball.style.top = Math.max(0, rect.top + dy) + "px";
-                ball.style.right = "auto";
-                ball.style.bottom = "auto";
-                startX = point.clientX;
-                startY = point.clientY;
-            }
-        }
-
-        function onPointerUp() {
-            if (!isDragging) return;
-            isDragging = false;
-            if (!dragMoved) {
-                // 没有拖拽发生，视为一次点击，触发扫描
-                const keywordInput = document.getElementById("dom_finder_keywords");
-                const keywords = keywordInput ? keywordInput.value : DEFAULT_KEYWORDS;
-                const candidates = findCandidates(keywords);
-                renderResults(candidates);
-            }
-        }
-
-        ball.addEventListener("mousedown", onPointerDown);
-        ball.addEventListener("touchstart", onPointerDown, { passive: true });
-        document.addEventListener("mousemove", onPointerMove);
-        document.addEventListener("touchmove", onPointerMove, { passive: true });
-        document.addEventListener("mouseup", onPointerUp);
-        document.addEventListener("touchend", onPointerUp);
+        // 同时监听 click 和 touchend，覆盖鼠标与触屏两种场景；
+        // touchend 里阻止默认行为，避免触屏触发"幽灵点击"导致扫描两次。
+        ball.addEventListener("touchend", (e) => {
+            e.preventDefault();
+            triggerScan();
+        }, { passive: false });
+        ball.addEventListener("click", triggerScan);
 
         document.body.appendChild(ball);
     }
@@ -291,7 +265,7 @@
     function init() {
         buildEntryPanel();
         buildFloatingBall();
-        console.log("[dom-finder] 扩展已加载");
+        console.log("[dom-finder] 扩展已加载 (v1.2)");
     }
 
     if (document.readyState === "complete" || document.readyState === "interactive") {
@@ -299,4 +273,6 @@
     } else {
         document.addEventListener("DOMContentLoaded", () => setTimeout(init, 500));
     }
+})();
+
 })();
